@@ -7,9 +7,18 @@ on:
     - cron: '0 1 * * 5'
   workflow_dispatch:
 
+permissions:
+  contents: read
+  actions: write
+
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: python3 ping.py
+      # GitHub disables schedules after 60 days without repo activity; re-enabling resets that timer
+      - if: always()
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/ping-supabase.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}
