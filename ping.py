@@ -1,3 +1,5 @@
+import sys
+import time
 import urllib.request, urllib.error
 PROJECTS = [
   ("ssk-rs",
@@ -30,13 +32,15 @@ PROJECTS = [
    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
    ".eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZ2eWhwZ3ZtZHB6a2lodnJhdGJnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk2MTY1MzEsImV4cCI6MjA5NTE5MjUzMX0"
    ".P7djsZcyLxjeCLAGAgKfBQLO4kJ6BlsrqXtn1FUJ5xw"),
-  ("aphanssk-pixel",
-   "https://wdosfpfpslghckedytju.supabase.co",
-   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
-   ".eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Indkb3NmcGZwc2xnaGNrZWR5dGp1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ3MTA4NjEsImV4cCI6MjEwMDI4Njg2MX0"
-   ".YdFVMgxIlnrWLexSb6z_KRtpImm481IYIuSA-u0VpWc"),
 ]
-for name, url, key in PROJECTS:
+# Public pages that query their database on every visit: (name, url, text shown only when the database answered)
+PAGES = [
+  ("gecc-prod",
+   "https://gecc-survey.sskru-survey.workers.dev/progress/ssk",
+   "ความคืบหน้าทั้งจังหวัด"),
+]
+
+def check_project(url, key):
     try:
         req = urllib.request.Request(
             url + "/rest/v1/rpc/ping",
@@ -49,13 +53,38 @@ for name, url, key in PROJECTS:
             },
         )
         with urllib.request.urlopen(req, timeout=15) as r:
-            print("[OK]   " + name + " -> HTTP " + str(r.status))
+            return True, "HTTP " + str(r.status)
     except urllib.error.HTTPError as e:
-        if 200 <= e.code < 300:
-            print("[OK]   " + name + " -> HTTP " + str(e.code))
-        elif e.code == 404:
-            print("[FAIL] " + name + " -> HTTP 404 (ping() function missing)")
-        else:
-            print("[FAIL] " + name + " -> HTTP " + str(e.code) + " (paused/blocked)")
+        if e.code == 404:
+            return False, "HTTP 404 (ping() function missing)"
+        return False, "HTTP " + str(e.code) + " (paused/blocked)"
     except Exception as e:
-        print("[FAIL] " + name + " -> ERROR: " + str(e))
+        return False, "ERROR: " + str(e)
+
+def check_page(url, marker):
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "supabase-ping"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            page = r.read().decode("utf-8", "replace")
+            if marker in page:
+                return True, "HTTP " + str(r.status) + " (page shows data)"
+            return False, "page opened but shows no data (database paused?)"
+    except Exception as e:
+        return False, "ERROR: " + str(e)
+
+failed = []
+for check, items in ((check_project, PROJECTS), (check_page, PAGES)):
+    for name, url, extra in items:
+        ok, msg = check(url, extra)
+        for _ in range(2):  # retry, so a short outage does not send an alert
+            if ok:
+                break
+            time.sleep(10)
+            ok, msg = check(url, extra)
+        print(("[OK]   " if ok else "[FAIL] ") + name + " -> " + msg)
+        if not ok:
+            failed.append(name)
+if failed:
+    # A failed run makes GitHub send its "run failed" email
+    print("::error::No answer from: " + ", ".join(failed))
+    sys.exit(1)
